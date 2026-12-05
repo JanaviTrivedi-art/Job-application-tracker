@@ -20,6 +20,10 @@
 
 Pathway is a responsive, full-stack tracker for organizing applications from saved listing to final outcome. It uses the existing Next.js App Router, TypeScript, Tailwind CSS, Supabase Auth, PostgreSQL, and private Supabase Storage.
 
+![Pathway add-application form showing the job details fields](public/images/dashboard.png)
+
+*Add an application with the details you need to track.*
+
 ## What you can do
 
 - **Manage your pipeline:** create, edit, search, filter, sort, and delete applications across Saved, Applied, Assessment, Interview, Offer, and Rejected stages.
