@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -11,7 +11,8 @@ import {
   type JobApplication,
 } from "@/lib/applications";
 import { hasSupabaseConfig, SUPABASE_SETUP_MESSAGE } from "@/lib/supabase/env";
-import type { ApplicationStatus, JobType } from "@/lib/supabase/database.types";
+import { parseApplicationsCsv } from "@/lib/csv";
+import type { ApplicationStatus, Database, JobType } from "@/lib/supabase/database.types";
 
 type IconName =
   | "grid"
@@ -32,10 +33,12 @@ type IconName =
   | "spark"
   | "check";
 
-const STATUSES: ApplicationStatus[] = ["Applied", "Interview", "Offer", "Rejected"];
+const STATUSES: ApplicationStatus[] = ["Saved", "Applied", "Assessment", "Interview", "Offer", "Rejected"];
 
 const STATUS_STYLES: Record<ApplicationStatus, string> = {
+  Saved: "bg-slate-100 text-slate-700 ring-slate-200",
   Applied: "bg-sky-50 text-sky-700 ring-sky-200",
+  Assessment: "bg-amber-50 text-amber-700 ring-amber-200",
   Interview: "bg-violet-50 text-violet-700 ring-violet-200",
   Offer: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   Rejected: "bg-rose-50 text-rose-700 ring-rose-200",
@@ -43,11 +46,15 @@ const STATUS_STYLES: Record<ApplicationStatus, string> = {
 
 const STAT_CARD_STYLES = [
   { icon: "briefcase" as const, color: "bg-indigo-50 text-indigo-600", label: "Total applications", key: "total" },
+  { icon: "spark" as const, color: "bg-slate-100 text-slate-600", label: "Saved", key: "Saved" },
   { icon: "arrow" as const, color: "bg-sky-50 text-sky-600", label: "Applied", key: "Applied" },
+  { icon: "check" as const, color: "bg-amber-50 text-amber-600", label: "Assessment", key: "Assessment" },
   { icon: "calendar" as const, color: "bg-violet-50 text-violet-600", label: "Interviews", key: "Interview" },
   { icon: "check" as const, color: "bg-emerald-50 text-emerald-600", label: "Offers", key: "Offer" },
   { icon: "close" as const, color: "bg-rose-50 text-rose-600", label: "Rejected", key: "Rejected" },
 ] as const;
+
+type ApplicationTask = Database["public"]["Tables"]["application_tasks"]["Row"];
 
 const LEGACY_STORAGE_KEY = "pathway-job-applications-v1";
 
@@ -208,10 +215,12 @@ function StatCard({
 
 function ApplicationForm({
   initialApplication,
+  initialJobUrl = "",
   onClose,
   onSave,
 }: {
   initialApplication: JobApplication | null;
+  initialJobUrl?: string;
   onClose: () => void;
   onSave: (application: ApplicationFormValues) => Promise<void>;
 }) {
@@ -223,11 +232,9 @@ function ApplicationForm({
   const [applicationDate, setApplicationDate] = useState(
     initialApplication?.applicationDate ?? todayAsInputValue(),
   );
-  const [status, setStatus] = useState<ApplicationStatus>(
-    initialApplication?.status ?? "Applied",
-  );
+  const [status, setStatus] = useState<ApplicationStatus>(initialApplication?.status ?? "Saved");
   const [salary, setSalary] = useState(initialApplication?.salary ?? "");
-  const [jobUrl, setJobUrl] = useState(initialApplication?.jobUrl ?? "");
+  const [jobUrl, setJobUrl] = useState(initialApplication?.jobUrl ?? initialJobUrl);
   const [notes, setNotes] = useState(initialApplication?.notes ?? "");
   const [interviewAt, setInterviewAt] = useState(
     formatForDateTimeInput(initialApplication?.interviewAt ?? null),
@@ -527,19 +534,27 @@ export default function JobDashboard() {
     [],
   );
   const [applications, setApplications] = useState<JobApplication[]>([]);
+  const [tasks, setTasks] = useState<ApplicationTask[]>([]);
   const [userId, setUserId] = useState("");
   const [userEmail, setUserEmail] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [taskLoadError, setTaskLoadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [legacyApplications, setLegacyApplications] = useState<LegacyApplication[]>([]);
   const [legacyImportError, setLegacyImportError] = useState("");
   const [isImportingLegacy, setIsImportingLegacy] = useState(false);
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("All statuses");
+  const [statusFilter, setStatusFilter] = useState<ApplicationStatus | "All statuses">("All statuses");
   const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingApplication, setEditingApplication] = useState<JobApplication | null>(null);
+  const [initialJobUrl, setInitialJobUrl] = useState("");
+  const [isImportingCsv, setIsImportingCsv] = useState(false);
+  const [csvImportError, setCsvImportError] = useState("");
+  const [csvImportMessage, setCsvImportMessage] = useState("");
+  const csvInputRef = useRef<HTMLInputElement>(null);
+  const [reportingDate, setReportingDate] = useState<Date | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -555,6 +570,7 @@ export default function JobDashboard() {
         }
 
         if (!cancelled) {
+          setReportingDate(new Date());
           setUserId(userData.user.id);
           setUserEmail(userData.user.email ?? "");
         }
@@ -585,9 +601,27 @@ export default function JobDashboard() {
           .order("application_date", { ascending: false });
         if (error) throw error;
         if (!cancelled) setApplications((data ?? []).map(fromApplicationRecord));
+
+        const { data: taskRows, error: taskError } = await supabase
+          .from("application_tasks")
+          .select("*")
+          .eq("user_id", userData.user.id)
+          .is("completed_at", null)
+          .order("due_date", { ascending: true })
+          .limit(8);
+        if (taskError) {
+          console.error("Could not load application reminders.", taskError);
+          if (!cancelled) setTaskLoadError(getApplicationErrorMessage(taskError));
+        } else if (!cancelled) {
+          setTasks(taskRows ?? []);
+        }
       } catch (error) {
         console.error("Could not load applications from Supabase.", error);
-        if (!cancelled) setLoadError(getApplicationErrorMessage(error));
+        if (!cancelled) {
+          const message = getApplicationErrorMessage(error);
+          if (message.includes("application_tasks")) setTaskLoadError(message);
+          else setLoadError(message);
+        }
       } finally {
         if (!cancelled) setIsLoading(false);
       }
@@ -605,7 +639,7 @@ export default function JobDashboard() {
         result[application.status] += 1;
         return result;
       },
-      { Applied: 0, Interview: 0, Offer: 0, Rejected: 0 },
+      { Saved: 0, Applied: 0, Assessment: 0, Interview: 0, Offer: 0, Rejected: 0 },
     );
   }, [applications]);
 
@@ -630,11 +664,33 @@ export default function JobDashboard() {
 
   function openNewApplication() {
     setEditingApplication(null);
+    setInitialJobUrl("");
     setIsFormOpen(true);
+  }
+
+  function openFromListingUrl() {
+    const enteredUrl = window.prompt("Paste the public job listing URL:");
+    if (!enteredUrl) return;
+    try {
+      const parsedUrl = new URL(enteredUrl.trim());
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        throw new Error("Use a job listing link that starts with http:// or https://.");
+      }
+      setEditingApplication(null);
+      setInitialJobUrl(parsedUrl.toString());
+      setIsFormOpen(true);
+    } catch (error) {
+      setActionError(
+        error instanceof Error && error.message.startsWith("Use ")
+          ? error.message
+          : "Enter a valid http:// or https:// job listing URL.",
+      );
+    }
   }
 
   function openEditApplication(application: JobApplication) {
     setEditingApplication(application);
+    setInitialJobUrl("");
     setIsFormOpen(true);
   }
 
@@ -670,6 +726,76 @@ export default function JobDashboard() {
     }
     setIsFormOpen(false);
     setEditingApplication(null);
+    setInitialJobUrl("");
+  }
+
+  async function importCsv(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    if (!supabase || !userId) {
+      setCsvImportError("Your sign-in is still loading. Please try again.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setCsvImportError("CSV files must be 5 MB or smaller.");
+      return;
+    }
+
+    setCsvImportError("");
+    setCsvImportMessage("");
+    setIsImportingCsv(true);
+    try {
+      const parsed = parseApplicationsCsv(await file.text());
+      if (parsed.errors.length) {
+        setCsvImportError(parsed.errors.join(" "));
+        return;
+      }
+      if (!parsed.applications.length) {
+        setCsvImportError("No valid application rows were found.");
+        return;
+      }
+      if (!window.confirm(`Import ${parsed.applications.length} applications into your account?`)) return;
+
+      const { data, error } = await supabase
+        .from("applications")
+        .insert(
+          parsed.applications.map((application) => ({
+            ...toApplicationRecord(application),
+            user_id: userId,
+          })),
+        )
+        .select("*");
+      if (error) throw error;
+      const importedApplications = (data ?? []).map(fromApplicationRecord);
+      setApplications((current) => [...importedApplications, ...current]);
+      setCsvImportMessage(`Imported ${importedApplications.length} applications successfully.`);
+    } catch (error) {
+      console.error("Could not import applications from CSV.", error);
+      setCsvImportError(getApplicationErrorMessage(error));
+    } finally {
+      setIsImportingCsv(false);
+    }
+  }
+
+  async function completeTask(task: ApplicationTask) {
+    if (!supabase || !userId) return;
+    setActionError("");
+    try {
+      const { data, error } = await supabase
+        .from("application_tasks")
+        .update({ completed_at: new Date().toISOString() })
+        .eq("id", task.id)
+        .eq("user_id", userId)
+        .select("id")
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error("This reminder is no longer available.");
+      setTasks((current) => current.filter((item) => item.id !== task.id));
+    } catch (error) {
+      console.error("Could not complete the reminder.", error);
+      setActionError(getApplicationErrorMessage(error));
+    }
   }
 
   async function importLegacyApplications() {
@@ -728,6 +854,19 @@ export default function JobDashboard() {
     if (!window.confirm(`Delete the ${application.jobTitle} application at ${application.company}?`)) return;
     setActionError("");
     try {
+      const { data: attachmentRows, error: attachmentQueryError } = await supabase
+        .from("application_attachments")
+        .select("storage_path")
+        .eq("application_id", application.id)
+        .eq("user_id", userId);
+      if (attachmentQueryError) throw attachmentQueryError;
+      if (attachmentRows?.length) {
+        const { error: storageError } = await supabase.storage
+          .from("application-documents")
+          .remove(attachmentRows.map((attachment) => attachment.storage_path));
+        if (storageError) throw storageError;
+      }
+
       const { data, error } = await supabase
         .from("applications")
         .delete()
@@ -738,6 +877,7 @@ export default function JobDashboard() {
       if (error) throw error;
       if (!data) throw new Error("This application was not found or is no longer available.");
       setApplications((current) => current.filter((item) => item.id !== application.id));
+      setTasks((current) => current.filter((task) => task.application_id !== application.id));
     } catch (error) {
       console.error("Could not delete application.", error);
       setActionError(getApplicationErrorMessage(error));
@@ -807,6 +947,29 @@ export default function JobDashboard() {
         ? "in your pipeline"
         : `${applications.length ? Math.round((counts[stat.key] / applications.length) * 100) : 0}% of total`,
   }));
+  const weeklyProgress = useMemo(() => {
+    if (!reportingDate) {
+      return Array.from({ length: 6 }, () => ({ label: "—", total: 0 }));
+    }
+    const now = reportingDate;
+    const mondayOffset = (now.getDay() + 6) % 7;
+    const currentMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset);
+    return Array.from({ length: 6 }, (_, index) => {
+      const start = new Date(currentMonday);
+      start.setDate(currentMonday.getDate() - (5 - index) * 7);
+      const end = new Date(start);
+      end.setDate(start.getDate() + 7);
+      const total = applications.filter((application) => {
+        const date = new Date(`${application.applicationDate}T00:00:00`);
+        return date >= start && date < end;
+      }).length;
+      return {
+        label: start.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+        total,
+      };
+    });
+  }, [applications, reportingDate]);
+  const maxWeeklyProgress = Math.max(1, ...weeklyProgress.map((week) => week.total));
   const displayName = userEmail ? userEmail.split("@")[0] : "your account";
 
   return (
@@ -822,14 +985,14 @@ export default function JobDashboard() {
               <span className="block text-[10px] font-medium uppercase tracking-[0.2em] text-slate-400">career companion</span>
             </span>
           </a>
-          <button
-            type="button"
-            aria-label="Notifications"
+          <a
+            href="#tasks"
+            aria-label="Open task reminders"
             className="relative rounded-xl p-2 text-slate-400 transition hover:bg-white/5 hover:text-white lg:hidden"
           >
             <Icon name="bell" />
-            <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-indigo-400" />
-          </button>
+            {tasks.length > 0 && <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-indigo-400" />}
+          </a>
         </div>
 
         <div className="px-4 pb-4 lg:px-4">
@@ -838,6 +1001,7 @@ export default function JobDashboard() {
             <NavigationLink href="#dashboard" icon="grid" active>Overview</NavigationLink>
             <NavigationLink href="#applications" icon="briefcase">Applications</NavigationLink>
             <NavigationLink href="#insights" icon="chart">Insights</NavigationLink>
+            <NavigationLink href="#tasks" icon="calendar">Reminders</NavigationLink>
           </nav>
         </div>
 
@@ -873,9 +1037,12 @@ export default function JobDashboard() {
               Sign out
             </button>
             <div className="hidden items-center gap-3 sm:flex">
-              <button type="button" aria-label="Notifications" className="relative rounded-xl border border-slate-200 bg-white p-2.5 text-slate-500 shadow-sm transition hover:bg-slate-50">
+              <a href="#tasks" aria-label="Open task reminders" className="relative rounded-xl border border-slate-200 bg-white p-2.5 text-slate-500 shadow-sm transition hover:bg-slate-50">
                 <Icon name="bell" />
-                <span className="absolute right-2.5 top-2.5 h-1.5 w-1.5 rounded-full bg-indigo-500" />
+                {tasks.length > 0 && <span className="absolute right-2.5 top-2.5 h-1.5 w-1.5 rounded-full bg-indigo-500" />}
+              </a>
+              <button type="button" onClick={openFromListingUrl} disabled={!userId || isLoading} className="button-secondary hidden md:inline-flex">
+                Add from URL
               </button>
               <button onClick={openNewApplication} disabled={!userId || isLoading} className="button-primary">
                 <Icon name="plus" size={17} />
@@ -893,6 +1060,16 @@ export default function JobDashboard() {
         {legacyImportError && (
           <p role="alert" className="mb-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
             {legacyImportError}
+          </p>
+        )}
+        {csvImportError && (
+          <p role="alert" className="mb-5 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+            {csvImportError}
+          </p>
+        )}
+        {csvImportMessage && (
+          <p role="status" className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+            {csvImportMessage}
           </p>
         )}
         {legacyApplications.length > 0 && (
@@ -922,13 +1099,18 @@ export default function JobDashboard() {
             <h2 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900 sm:text-[28px]">Application overview</h2>
             <p className="mt-1.5 text-sm text-slate-500">A clear view of every opportunity you&apos;re pursuing.</p>
           </div>
-          <button onClick={openNewApplication} disabled={!userId || isLoading} className="button-primary w-full sm:hidden">
-            <Icon name="plus" size={17} />
-            Add application
-          </button>
+          <div className="flex w-full flex-col gap-2 sm:hidden">
+            <button onClick={openNewApplication} disabled={!userId || isLoading} className="button-primary w-full">
+              <Icon name="plus" size={17} />
+              Add application
+            </button>
+            <button type="button" onClick={openFromListingUrl} disabled={!userId || isLoading} className="button-secondary w-full">
+              Add from job listing URL
+            </button>
+          </div>
         </section>
 
-        <section aria-label="Application statistics" className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-5">
+        <section aria-label="Application statistics" className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4 2xl:grid-cols-7">
           {stats.map((stat) => (
             <StatCard
               key={stat.key}
@@ -941,7 +1123,8 @@ export default function JobDashboard() {
           ))}
         </section>
 
-        <section id="applications" className="scroll-mt-6 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm shadow-slate-200/30">
+        <div className="grid gap-6 xl:grid-cols-[minmax(0,1.8fr)_minmax(300px,0.8fr)] xl:items-start">
+        <section id="applications" className="scroll-mt-6 min-w-0 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm shadow-slate-200/30">
           <div className="flex flex-col gap-4 border-b border-slate-100 px-5 py-5 sm:px-6 sm:py-6 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <div className="flex items-center gap-2.5">
@@ -971,7 +1154,7 @@ export default function JobDashboard() {
                 </span>
                 <select
                   value={statusFilter}
-                  onChange={(event) => setStatusFilter(event.target.value)}
+                  onChange={(event) => setStatusFilter(event.target.value as ApplicationStatus | "All statuses")}
                   className="h-10 w-full appearance-none rounded-xl border border-slate-200 bg-white pl-9 pr-9 text-sm text-slate-600 outline-none transition focus:border-indigo-300 focus:ring-4 focus:ring-indigo-100 sm:w-[158px]"
                 >
                   <option>All statuses</option>
@@ -999,6 +1182,22 @@ export default function JobDashboard() {
               >
                 Export CSV
               </button>
+              <button
+                type="button"
+                onClick={() => csvInputRef.current?.click()}
+                disabled={!userId || isImportingCsv}
+                className="button-secondary h-10 w-full whitespace-nowrap sm:w-auto"
+              >
+                {isImportingCsv ? "Importing…" : "Import CSV"}
+              </button>
+              <input
+                ref={csvInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                aria-label="Choose applications CSV file"
+                className="sr-only"
+                onChange={(event) => void importCsv(event)}
+              />
             </div>
           </div>
 
@@ -1111,33 +1310,42 @@ export default function JobDashboard() {
 
           <div className="flex flex-col gap-1 border-t border-slate-100 px-5 py-3.5 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <span>Showing {filteredApplications.length} of {applications.length} applications</span>
-            <span className="inline-flex items-center gap-1.5"><Icon name="clock" size={13} />Sorted by latest application</span>
+            <span className="inline-flex items-center gap-1.5"><Icon name="clock" size={13} />Sorted by {sortOrder === "newest" ? "latest" : "earliest"} application</span>
           </div>
         </section>
 
-        <section id="insights" className="mt-6 grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+        <aside id="insights" className="scroll-mt-6 space-y-4">
           <article className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm shadow-slate-200/30 sm:p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="font-semibold text-slate-900">Your pipeline</h2>
-                <p className="mt-1 text-sm text-slate-500">A snapshot of your job search progress.</p>
+                <h2 className="font-semibold text-slate-900">Application pipeline</h2>
+                <p className="mt-1 text-sm text-slate-500">Applications by current stage.</p>
               </div>
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600"><Icon name="chart" size={17} /></span>
             </div>
             <div className="mt-5 space-y-3.5">
               {STATUSES.map((status) => {
                 const percentage = applications.length ? (counts[status] / applications.length) * 100 : 0;
-                const barColor = {
+                const barColor: Record<ApplicationStatus, string> = {
+                  Saved: "bg-slate-400",
                   Applied: "bg-sky-500",
+                  Assessment: "bg-amber-500",
                   Interview: "bg-violet-500",
                   Offer: "bg-emerald-500",
                   Rejected: "bg-rose-400",
-                }[status];
+                };
                 return (
-                  <div key={status} className="grid grid-cols-[78px_1fr_25px] items-center gap-3">
+                  <div key={status} className="grid grid-cols-[82px_1fr_25px] items-center gap-3">
                     <span className="text-xs font-medium text-slate-500">{status}</span>
-                    <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                      <div className={`h-full rounded-full ${barColor}`} style={{ width: `${percentage}%` }} />
+                    <div
+                      className="h-2 overflow-hidden rounded-full bg-slate-100"
+                      role="progressbar"
+                      aria-label={`${status} applications`}
+                      aria-valuemin={0}
+                      aria-valuemax={Math.max(1, applications.length)}
+                      aria-valuenow={counts[status]}
+                    >
+                      <div className={`h-full rounded-full ${barColor[status]}`} style={{ width: `${percentage}%` }} />
                     </div>
                     <span className="text-right text-xs font-semibold text-slate-700">{counts[status]}</span>
                   </div>
@@ -1145,29 +1353,104 @@ export default function JobDashboard() {
               })}
             </div>
           </article>
+
+          <article className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm shadow-slate-200/30 sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-semibold text-slate-900">Weekly progress</h2>
+                <p className="mt-1 text-sm text-slate-500">Applications added over the last six weeks.</p>
+              </div>
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-50 text-sky-600"><Icon name="calendar" size={17} /></span>
+            </div>
+            <div className="mt-5 space-y-3">
+              {weeklyProgress.map((week) => (
+                <div key={week.label} className="grid grid-cols-[58px_1fr_20px] items-center gap-2">
+                  <span className="text-xs text-slate-500">{week.label}</span>
+                  <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-indigo-500"
+                      style={{ width: `${(week.total / maxWeeklyProgress) * 100}%` }}
+                    />
+                  </div>
+                  <span className="text-right text-xs font-semibold text-slate-700">{week.total}</span>
+                </div>
+              ))}
+            </div>
+          </article>
+
+          <article id="tasks" className="scroll-mt-6 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm shadow-slate-200/30 sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-semibold text-slate-900">Follow-up reminders</h2>
+                <p className="mt-1 text-sm text-slate-500">Your next open tasks, including overdue items.</p>
+              </div>
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600"><Icon name="bell" size={17} /></span>
+            </div>
+            {taskLoadError ? (
+              <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+                Reminders are unavailable. Run the latest Supabase migration to enable tasks.
+              </p>
+            ) : tasks.length ? (
+              <ul className="mt-4 space-y-3">
+                {tasks.map((task) => {
+                  const application = applications.find((item) => item.id === task.application_id);
+                  const overdue = task.due_date < todayAsInputValue();
+                  return (
+                    <li key={task.id} className="flex items-start gap-3 rounded-xl border border-slate-100 p-3">
+                      <button
+                        type="button"
+                        aria-label={`Complete task: ${task.title}`}
+                        onClick={() => void completeTask(task)}
+                        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-slate-300 text-transparent transition hover:border-indigo-500 hover:bg-indigo-50 hover:text-indigo-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600"
+                      >
+                        <Icon name="check" size={12} />
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-slate-800">{task.title}</p>
+                        <a href={`/applications/${task.application_id}`} className="mt-0.5 block truncate text-xs text-indigo-600 hover:underline">
+                          {application ? `${application.company} · ${application.jobTitle}` : "View application"}
+                        </a>
+                        <p className={`mt-1 text-xs ${overdue ? "font-semibold text-rose-600" : "text-slate-400"}`}>
+                          Due {formatDate(task.due_date)}{overdue ? " · overdue" : ""}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : isLoading ? (
+              <p role="status" className="mt-4 text-sm text-slate-500">Loading reminders…</p>
+            ) : (
+              <p className="mt-4 rounded-xl border border-dashed border-slate-200 px-4 py-5 text-center text-sm text-slate-500">
+                No open reminders. Add a task to an application when you need a follow-up.
+              </p>
+            )}
+          </article>
+
           <article className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-700 p-5 text-white shadow-sm sm:p-6">
             <div className="absolute -right-8 -top-10 h-40 w-40 rounded-full border-[24px] border-white/[0.07]" />
             <div className="relative">
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 text-amber-200"><Icon name="spark" size={18} /></span>
               <p className="mt-4 text-xs font-semibold uppercase tracking-[0.16em] text-indigo-100">A little momentum</p>
-              <h2 className="mt-2 max-w-xs text-xl font-semibold leading-snug">Every application brings you closer to the right fit.</h2>
               <p className="mt-2 text-sm leading-6 text-indigo-100">
                 {counts.Interview
                   ? `You have ${counts.Interview} ${counts.Interview === 1 ? "interview" : "interviews"} in progress. You’ve got this!`
                   : "Keep your details up to date and celebrate each step forward."}
               </p>
-              <a href="#applications" className="mt-5 inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50">
+              <a href="#applications" className="mt-4 inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50">
                 Review your list <Icon name="arrow" size={15} />
               </a>
             </div>
           </article>
-        </section>
+        </aside>
+        </div>
       </main>
 
       {isFormOpen && (
         <ApplicationForm
           key={editingApplication?.id ?? "new-application"}
           initialApplication={editingApplication}
+          initialJobUrl={initialJobUrl}
           onClose={() => {
             setIsFormOpen(false);
             setEditingApplication(null);

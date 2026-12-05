@@ -80,3 +80,11 @@ select {
 .button-secondary:hover {
   background: #f8fafc;
 }
+
+.button-primary:focus-visible,
+.button-secondary:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+}

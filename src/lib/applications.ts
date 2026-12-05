@@ -70,7 +70,7 @@ export function getApplicationErrorMessage(error: unknown) {
     const message = error.message;
     if (typeof message === "string") {
       if (message.includes("Could not find the table") || message.includes("schema cache")) {
-        return "The Supabase applications table is not ready yet. Run the SQL migration in supabase/migrations, then reload.";
+        return "A required Supabase table is not ready yet. Run the latest SQL migration in supabase/migrations, then reload.";
       }
       return message;
     }

@@ -1,6 +1,6 @@
 # Pathway — Job Application Tracker
 
-Pathway is a responsive job-search dashboard built with the Next.js App Router, TypeScript, Tailwind CSS, Supabase Auth, and Supabase PostgreSQL. Track applications, interviews, and follow-ups; search and sort your own records; and export filtered results to CSV.
+Pathway is a responsive job-search dashboard built with the Next.js App Router, TypeScript, Tailwind CSS, Supabase Auth, Supabase PostgreSQL, and private Supabase Storage. Track applications across six stages, interviews, tasks, contacts, and follow-ups; search and sort your own records; and import or export CSV files.
 
 ## Configure Supabase
 
@@ -14,10 +14,10 @@ Pathway is a responsive job-search dashboard built with the Next.js App Router, 
    ```
 
    These are the public project URL and client key; do not put a service-role key or database password in the app.
-4. Open Supabase **SQL Editor**, paste and run `supabase/migrations/20261202190000_create_applications.sql`.
+4. Open Supabase **SQL Editor** and run both migrations in `supabase/migrations` in timestamp order. The newer workflow migration creates owner-protected task, contact, and attachment records, expands the application stages, and configures a private PDF Storage bucket with owner-only policies.
 5. In **Authentication → URL Configuration**, set the local Site URL to `http://localhost:3000` and add `http://localhost:3000/auth/callback` to the allowed redirect URLs.
 
-The migration creates the applications and interviews tables and enables owner-only Row Level Security. The app does not connect to a real project until valid environment values are configured and the migration has run.
+The migrations create the applications, interviews, tasks, contacts, and attachment tables and enable owner-only Row Level Security. Resume and cover-letter uploads are private PDFs up to 10 MB. The app does not connect to a real project until valid environment values are configured and the migrations have run.
 
 If the earlier localStorage-based dashboard has saved records in this browser, the signed-in dashboard offers an explicit import into the current account and keeps the original browser copy.
 
@@ -38,4 +38,4 @@ npx tsc --noEmit
 npm run build
 ```
 
-Use **Add application** to create a record; the edit and delete controls to manage it; click a company to open its details and interview history; and use the search, status, and date-order controls to narrow the list. CSV export includes the currently filtered results.
+Use **Add application** or **Add from job listing URL** to create a record; the edit and delete controls to manage it; click a company to open its details, interviews, tasks, contacts, and private attachments; and use the search, stage, and date-order controls to narrow the list. CSV import validates the exported column format and reports row errors before inserting; CSV export includes the currently filtered results. The dashboard shows application totals by stage, the six-week application trend, and upcoming/overdue tasks.
