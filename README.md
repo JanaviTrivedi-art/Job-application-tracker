@@ -1,36 +1,89 @@
 # Pathway — Job Application Tracker
 
-Pathway is a responsive job-search dashboard built with the Next.js App Router, TypeScript, Tailwind CSS, Supabase Auth, Supabase PostgreSQL, and private Supabase Storage. Track applications across six stages, interviews, tasks, contacts, and follow-ups; search and sort your own records; and import or export CSV files.
+<p align="center">
+  <strong>A calmer, clearer way to manage your job search.</strong><br />
+  Track every opportunity, next step, interview, and follow-up in one place.
+</p>
 
-## Configure Supabase
+<p align="center">
+  <a href="https://job-application-tracker-dun-five.vercel.app">Live app</a>
+  ·
+  <a href="https://github.com/JanaviTrivedi-art/Job-application-tracker">Source code</a>
+</p>
 
-1. Create a Supabase project.
-2. Copy `.env.example` to `.env.local`.
-3. In Supabase **Project Settings → API** (or the **Connect** dialog), copy the Project URL and the anon/publishable key into `.env.local`:
+<p align="center">
+  <img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16-111827?logo=nextdotjs" />
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white" />
+  <img alt="Tailwind CSS 4" src="https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white" />
+  <img alt="Supabase" src="https://img.shields.io/badge/Supabase-Auth_%26_Postgres-3FCF8E?logo=supabase&logoColor=white" />
+</p>
 
-   ```env
-   NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
-   NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_OR_PUBLISHABLE_KEY
-   ```
+Pathway is a responsive, full-stack tracker for organizing applications from saved listing to final outcome. It uses the existing Next.js App Router, TypeScript, Tailwind CSS, Supabase Auth, PostgreSQL, and private Supabase Storage.
 
-   These are the public project URL and client key; do not put a service-role key or database password in the app.
-4. Open Supabase **SQL Editor** and run both migrations in `supabase/migrations` in timestamp order. The newer workflow migration creates owner-protected task, contact, and attachment records, expands the application stages, and configures a private PDF Storage bucket with owner-only policies.
-5. In **Authentication → URL Configuration**, set the local Site URL to `http://localhost:3000` and add `http://localhost:3000/auth/callback` to the allowed redirect URLs.
+## What you can do
 
-The migrations create the applications, interviews, tasks, contacts, and attachment tables and enable owner-only Row Level Security. Resume and cover-letter uploads are private PDFs up to 10 MB. The app does not connect to a real project until valid environment values are configured and the migrations have run.
+- **Manage your pipeline:** create, edit, search, filter, sort, and delete applications across Saved, Applied, Assessment, Interview, Offer, and Rejected stages.
+- **Stay on top of next steps:** record interviews, create due-dated tasks, and review overdue and upcoming reminders.
+- **Keep context together:** save job descriptions, notes, recruiter contacts, follow-up dates, and interview details with each application.
+- **Keep documents private:** attach PDF resumes and cover letters (up to 10 MB) to an application.
+- **Move data in and out:** import CSV files with row validation and export the currently filtered application list.
+- **See your progress:** review stage totals and a six-week application activity summary.
+- **Use it anywhere:** responsive dashboard layout for desktop and mobile.
 
-If the earlier localStorage-based dashboard has saved records in this browser, the signed-in dashboard offers an explicit import into the current account and keeps the original browser copy.
+## Tech stack
+
+| Area | Tools |
+| --- | --- |
+| Application | Next.js App Router, React, TypeScript |
+| Styling | Tailwind CSS |
+| Authentication | Supabase Auth |
+| Database | Supabase PostgreSQL with Row Level Security |
+| Documents | Private Supabase Storage bucket with owner-only policies |
 
 ## Run locally
 
+### 1. Install dependencies
+
 ```bash
-npm install
+npm ci
+```
+
+### 2. Configure Supabase
+
+Create a Supabase project, then copy `.env.example` to **the project root** as `.env.local` and add your project URL and public anon/publishable key:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_OR_PUBLISHABLE_KEY
+```
+
+Use only the public client key here. Never put a service-role key or database password in frontend configuration. Keep `.env.local` private; it is ignored by Git.
+
+### 3. Create the database and storage policies
+
+In the Supabase SQL Editor, run the files in `supabase/migrations` in timestamp order:
+
+1. `20261202190000_create_applications.sql`
+2. `20261205120000_application_workflow_features.sql`
+
+The migrations create the application and interview tables, add workflow stages, tasks, contacts, and document metadata, enable owner-only Row Level Security, and configure the private PDF bucket and its access policies.
+
+### 4. Configure the authentication callback
+
+In Supabase **Authentication → URL Configuration**:
+
+- Set the local Site URL to `http://localhost:3000`.
+- Add `http://localhost:3000/auth/callback` to the allowed redirect URLs.
+
+### 5. Start the app
+
+```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000), create an account, and confirm the email if Supabase requests it. Without credentials, protected routes redirect to a setup message on the sign-in page.
+Visit [http://localhost:3000](http://localhost:3000), create an account, and confirm the email if prompted. The live app also requires a configured Supabase project and the migrations above.
 
-## Check the project
+## Useful commands
 
 ```bash
 npm run lint
@@ -38,4 +91,24 @@ npx tsc --noEmit
 npm run build
 ```
 
-Use **Add application** or **Add from job listing URL** to create a record; the edit and delete controls to manage it; click a company to open its details, interviews, tasks, contacts, and private attachments; and use the search, stage, and date-order controls to narrow the list. CSV import validates the exported column format and reports row errors before inserting; CSV export includes the currently filtered results. The dashboard shows application totals by stage, the six-week application trend, and upcoming/overdue tasks.
+## Security notes
+
+- Authentication is handled by Supabase Auth.
+- Application, interview, task, contact, and attachment metadata is scoped to the signed-in user with database RLS policies.
+- Uploaded files are stored in a private bucket. Access is limited to the owning user and application; downloads use short-lived signed links.
+- The browser uses only the public Supabase URL and anon/publishable key. Never expose a service-role key or database password.
+
+## Repository structure
+
+```text
+src/
+  app/                 App Router pages and authentication callback
+  components/          Dashboard and sign-in/sign-up UI
+  lib/                 Application, CSV, and Supabase helpers
+supabase/
+  migrations/          Database schema and row/storage access policies
+```
+
+---
+
+Built as Pathway, a focused companion for the job-search journey.
