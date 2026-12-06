@@ -52,7 +52,7 @@ export default function AuthForm({
       }
 
       const requestedPath = new URLSearchParams(window.location.search).get("next");
-      let nextPath = "/";
+      let nextPath = "/applications";
       if (requestedPath?.startsWith("/") && !requestedPath.startsWith("//")) {
         const target = new URL(requestedPath, window.location.origin);
         if (target.origin === window.location.origin) {
@@ -74,7 +74,7 @@ export default function AuthForm({
   return (
     <main className="flex min-h-screen items-center justify-center bg-[#f6f7fb] px-4 py-10">
       <section className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-7 shadow-xl shadow-slate-200/50 sm:p-9">
-        <Link href="/" className="flex items-center gap-3" aria-label="Pathway home">
+        <Link href="/applications" className="flex items-center gap-3" aria-label="Pathway home">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-lg font-bold text-white">P</span>
           <span className="text-lg font-semibold tracking-tight text-slate-900">pathway</span>
         </Link>

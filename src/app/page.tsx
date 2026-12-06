@@ -1,5 +1,5 @@
-import JobDashboard from "@/components/job-dashboard";
+import GroceryManager from "@/components/grocery-manager";
 
 export default function Home() {
-  return <JobDashboard />;
+  return <GroceryManager />;
 }

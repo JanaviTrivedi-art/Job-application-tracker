@@ -28,6 +28,8 @@ export async function updateSupabaseSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const isAuthPath = AUTH_PATHS.has(pathname);
 
+  if (pathname === "/") return NextResponse.next({ request });
+
   if (!hasSupabaseConfig()) {
     if (isAuthPath) return NextResponse.next({ request });
     const loginUrl = new URL("/login", request.url);
@@ -68,7 +70,7 @@ export async function updateSupabaseSession(request: NextRequest) {
 
   const isAuthenticated = Boolean(data?.claims?.sub);
   if (isAuthPath && pathname !== "/auth/callback" && isAuthenticated) {
-    return copyAuthResponse(response, NextResponse.redirect(new URL("/", request.url)));
+    return copyAuthResponse(response, NextResponse.redirect(new URL("/applications", request.url)));
   }
   if (!isAuthPath && !isAuthenticated) {
     return loginRedirect(request, response);
