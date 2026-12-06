@@ -1,21 +1,4 @@
-# Goodthings & Pathway
-
-<p align="center">
-  <strong>Goodthings is a thoughtful grocery list and pantry manager.</strong><br />
-  Keep track of what you have, what’s running low, and what to pick up next.
-</p>
-
-Start the app with `npm run dev` and visit [http://localhost:3000](http://localhost:3000). Goodthings runs without an account or external services; pantry and grocery data is saved in this browser’s local storage. Use **Reset demo** to restore the sample kitchen.
-
-The existing **Pathway** job application tracker remains available at `/applications`. Its sign-in and signup routes continue to use Supabase as described below.
-
-## Goodthings screenshots
-
-| Overview | Pantry | Grocery list |
-| --- | --- | --- |
-| ![Goodthings overview](public/images/goodthings-overview.jpeg) | ![Goodthings pantry](public/images/goodthings-pantry.jpeg) | ![Goodthings grocery list](public/images/goodthings-grocery-list.png) |
-
-## Pathway — Job Application Tracker
+# Pathway — Job Application Tracker
 
 <p align="center">
   <strong>A calmer, clearer way to manage your job search.</strong><br />

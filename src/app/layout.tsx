@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Goodthings | Grocery & Pantry",
-  description: "A thoughtful little space to keep your pantry and grocery list in good shape.",
+  title: "Pathway | Job Application Tracker",
+  description: "A thoughtful workspace to organize your job search and track every opportunity.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
