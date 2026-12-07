@@ -103,7 +103,7 @@ In Supabase **Authentication → URL Configuration**:
 npm run dev
 ```
 
-Visit [http://localhost:3000](http://localhost:3000), create an account, and confirm the email if prompted. The live app also requires a configured Supabase project and the migrations above.
+Visit [https://job-application-tracker-dun-five.vercel.app](https://job-application-tracker-dun-five.vercel.app), create an account, and confirm the email if prompted. The live app also requires a configured Supabase project and the migrations above.
 
 ## Useful commands
 
